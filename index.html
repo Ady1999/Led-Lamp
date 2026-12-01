@@ -1,0 +1,531 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LED Strip Dashboard</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #181b22; --panel-2: #20242d; --line: #2c313c;
+    --text: #e8eaf0; --muted: #8b93a3; --accent: #7c6cff; --accent-2: #4fd1c5;
+    --ok: #3fb950; --warn: #d29922; --bad: #f85149; --radius: 12px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+    padding: 12px 16px; background: rgba(15,17,21,.92); backdrop-filter: blur(6px); border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 17px; margin: 0 auto 0 0; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--bad); display: inline-block; margin-right: 6px; }
+  .dot.on { background: var(--ok); } .dot.busy { background: var(--warn); }
+  main { max-width: 1180px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; min-width: 0; }
+  section.wide { grid-column: 1 / -1; }
+  h2 { font-size: 15px; margin: 0 0 10px; display: flex; align-items: center; gap: 8px; }
+  h2 small { color: var(--muted); font-weight: 400; font-size: 12px; }
+  button, select, input[type=number], input[type=text] {
+    font: inherit; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; }
+  button { cursor: pointer; } button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+  .row label { color: var(--muted); font-size: 13px; min-width: 86px; }
+  input[type=range] { flex: 1; min-width: 120px; accent-color: var(--accent); }
+  .val { min-width: 36px; text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+  .swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(34px, 1fr)); gap: 6px; margin: 8px 0; }
+  .swatch { aspect-ratio: 1; border-radius: 8px; border: 2px solid transparent; padding: 0; }
+  .swatch.sel { border-color: #fff; }
+  input[type=color] { width: 52px; height: 36px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); padding: 2px; }
+  .effects { max-height: 300px; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 6px; margin-top: 8px; padding-right: 4px; }
+  .effects button { text-align: left; font-size: 13px; padding: 6px 9px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .effects button b { color: var(--muted); font-weight: 500; margin-right: 6px; }
+  .note { color: var(--muted); font-size: 12.5px; margin: 6px 0; }
+  .banner { grid-column: 1 / -1; border-radius: var(--radius); padding: 10px 14px; background: #3a2a10; border: 1px solid #6b4e16; color: #f3d08a; display: none; }
+  .strip { display: flex; gap: 2px; height: 46px; margin: 10px 0; touch-action: none; user-select: none; overflow: hidden; border-radius: 8px; border: 1px solid var(--line); background: #000; }
+  .strip div { flex: 1; min-width: 2px; cursor: crosshair; }
+  .strip div.diy { box-shadow: inset 0 -4px 0 rgba(255,255,255,.55); }
+  #log { height: 180px; overflow: auto; background: #0b0d11; border: 1px solid var(--line); border-radius: 8px; padding: 8px;
+    font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; }
+  .tx { color: #9fb4ff; } .rx { color: var(--accent-2); } .err { color: var(--bad); } .info { color: var(--muted); }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .seg button { border: 0; border-radius: 0; }
+  @media (max-width: 420px) { main { padding: 12px; } .row label { min-width: 100%; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>LEDDMX-03 Strip</h1>
+  <span id="status"><span class="dot"></span>Not connected</span>
+  <button id="connectBtn" class="primary">Connect</button>
+  <button id="disconnectBtn" disabled>Disconnect</button>
+</header>
+
+<main>
+  <div class="banner" id="btBanner"></div>
+
+  <section>
+    <h2>Power</h2>
+    <div class="row">
+      <button data-needs-conn id="onBtn">On</button>
+      <button data-needs-conn id="offBtn">Off</button>
+    </div>
+    <div class="row">
+      <label for="powerVariant">Command set</label>
+      <select id="powerVariant">
+        <option value="app">LED LAMP app (04 03 / 04 02)</option>
+        <option value="community">Community projects (04 01 / 04 00)</option>
+      </select>
+    </div>
+    <p class="note">If On/Off doesn't respond, switch the command set and try again.</p>
+  </section>
+
+  <section>
+    <h2>Colour &amp; brightness</h2>
+    <div class="row">
+      <input type="color" id="colorPicker" value="#ff00ff">
+      <span id="colorHex" class="val" style="text-align:left">#FF00FF</span>
+    </div>
+    <div class="swatches" id="swatches"></div>
+    <div class="row">
+      <label for="bright">Brightness</label>
+      <input type="range" id="bright" min="1" max="100" value="100">
+      <span class="val" id="brightVal">100</span>
+    </div>
+  </section>
+
+  <section class="wide">
+    <h2>Built-in effects <small>210 effects from the LED LAMP app</small></h2>
+    <div class="row">
+      <input type="text" id="effectSearch" placeholder="Search, e.g. rainbow, curtain, 7 colors" style="flex:1;min-width:200px">
+      <button data-needs-conn id="autoBtn">Auto cycle</button>
+      <button data-needs-conn id="prevEffect">◀</button>
+      <button data-needs-conn id="nextEffect">▶</button>
+    </div>
+    <div class="row">
+      <label for="speed">Speed</label>
+      <input type="range" id="speed" min="1" max="100" value="50">
+      <span class="val" id="speedVal">50</span>
+    </div>
+    <div class="row">
+      <label>Playback</label>
+      <div class="seg"><button data-needs-conn id="playBtn">Play</button><button data-needs-conn id="pauseBtn">Pause</button></div>
+      <label style="min-width:auto;margin-left:8px">Direction</label>
+      <div class="seg"><button data-needs-conn data-dir="0">Forward</button><button data-needs-conn data-dir="1">Reverse</button></div>
+    </div>
+    <div class="effects" id="effects"></div>
+  </section>
+
+  <section>
+    <h2>Music <small>controller's built-in mic</small></h2>
+    <div class="row" id="musicModes"></div>
+    <div class="row">
+      <label for="sens">Sensitivity</label>
+      <input type="range" id="sens" min="1" max="100" value="90">
+      <span class="val" id="sensVal">90</span>
+    </div>
+  </section>
+
+  <section>
+    <h2>Software animations <small>sent from this page</small></h2>
+    <div class="row" id="anims"></div>
+    <div class="row">
+      <label for="animRate">Rate</label>
+      <input type="range" id="animRate" min="1" max="100" value="40">
+      <span class="val" id="animRateVal">40</span>
+    </div>
+    <p class="note">These stream colour commands from this page, so the whole strip changes together. Keep this tab open while they run.</p>
+  </section>
+
+  <section class="wide">
+    <h2>Segment painter <small>preview + DIY pattern</small></h2>
+    <div class="row">
+      <label for="segCount">Segments</label>
+      <input type="number" id="segCount" min="4" max="300" value="50" style="width:90px">
+      <input type="color" id="paintColor" value="#ff0000">
+      <button id="fillBtn">Fill</button>
+      <button id="rainbowFillBtn">Rainbow</button>
+      <button id="clearBtn">Clear</button>
+    </div>
+    <div class="strip" id="strip"></div>
+    <div class="row">
+      <label for="diyStyle">DIY style</label>
+      <select id="diyStyle"></select>
+      <button data-needs-conn id="sendDiyBtn" class="primary">Send first 16 as DIY pattern</button>
+      <button data-needs-conn id="testStylesBtn">Test all styles</button>
+    </div>
+    <p class="note">This controller can't set individual segments, so the strip above is a preview. The DIY button sends the first 16 colours (underlined) as a colour list, and the controller animates them in the chosen style. "Test all styles" plays each style for 6 seconds.</p>
+  </section>
+
+  <section>
+    <h2>Strip setup <small>chip type, length, colour order</small></h2>
+    <div class="row">
+      <label for="chipType">Chip</label>
+      <select id="chipType"></select>
+    </div>
+    <div class="row">
+      <label for="pixCount">Pixels</label>
+      <input type="number" id="pixCount" min="1" max="2048" value="200" style="width:100px">
+    </div>
+    <div class="row">
+      <label for="colorOrder">Colour order</label>
+      <select id="colorOrder"></select>
+    </div>
+    <div class="row"><button data-needs-conn id="sendSetupBtn">Send setup</button></div>
+    <p class="note">Same as the app's "Chip select" screen. If red shows as green, change the colour order. Pixels is the number of chips on the strip, which is probably the number of 4-LED groups.</p>
+  </section>
+
+  <section>
+    <h2>Advanced</h2>
+    <div class="row">
+      <label><input type="checkbox" id="unlockToggle" checked> Send unlock preamble before brightness, effect, speed and music commands</label>
+    </div>
+    <div class="row">
+      <button data-needs-conn id="unlockBtn">Send unlock now</button>
+      <button data-needs-conn id="clockBtn">Send app handshake (clock)</button>
+    </div>
+    <div class="row">
+      <input type="text" id="rawHex" placeholder="Raw hex, e.g. 7BFF07FF00FF00FFBF" style="flex:1;min-width:200px">
+      <button data-needs-conn id="rawBtn">Send</button>
+    </div>
+    <p class="note">The unlock preamble comes from community projects. The official app doesn't send it, so turn it off if commands start misbehaving.</p>
+  </section>
+
+  <section class="wide">
+    <h2>Log <small>sent (TX) and received (RX) frames</small> <button id="clearLog" style="margin-left:auto;padding:3px 10px">Clear</button></h2>
+    <div id="log"></div>
+  </section>
+</main>
+
+<script>
+"use strict";
+const SERVICE = 0xffe0, CHAR = 0xffe1;
+const UNLOCK = [0x2A, 0x02, 0xA1, 0x23, 0x45, 0x67, 0xEC, 0x3A, 0xAF];
+const EFFECTS = ["Forward Dreaming", "Backward Dreaming", "Forward 7 Colors", "Backward 7 Colors", "Forward RD/GN/BU", "Backward RD/GN/BU", "Forward YE/CN/VT", "Backward YE/CN/VT", "Forward 6 Colors RD", "Backward 6 Colors RD", "Forward 6 Colors GN", "Backward 6 Colors GN", "Forward 6 Colors BU", "Backward 6 Colors BU", "Forward 6 Colors CN", "Backward 6 Colors CN", "Forward 6 Colors YE", "Backward 6 Colors YE", "Forward 6 Colors VT", "Backward 6 Colors VT", "Forward 6 Colors WH", "Backward 6 Colors WH", "Forward Trailing 7 Colors", "Backward Trailing 7 Colors", "Forward Trailing RD", "Backward Trailing RD", "Forward Trailing GN", "Backward Trailing GN", "Forward Trailing BU", "Backward Trailing BU", "Forward Trailing YE", "Backward Trailing YE", "Forward Trailing CN", "Backward Trailing CN", "Forward Trailing VT", "Backward Trailing VT", "Forward Trailing WH", "Backward Trailing WH", "Forward Streaming 7 Colors", "Backward Streaming 7 Colors", "Forward Streaming RD/GN/BU", "Backward Streaming RD/GN/BU", "Forward Streaming YE/CN/VT", "Backward Streaming YE/CN/VT", "Forward Streaming RD/GN", "Backward Streaming RD/GN", "Forward Streaming GN/BU", "Backward Streaming GN/BU", "Forward Streaming YE/BU", "Backward Streaming YE/BU", "Forward Streaming YE/CN", "Backward Streaming YE/CN", "Forward Streaming CN/VT", "Backward Streaming CN/VT", "Forward Streaming BK/WH", "Backward Streaming BK/WH", "Open Curtain 7 Colors", "Close Curtain 7 Colors", "Open Curtain RD/GN/BU", "Close Curtain RD/GN/BU", "Open Curtain YE/CN/VT", "Close Curtain YE/CN/VT", "Forward Follow Spot 7 Colors", "Backward Follow Spot 7 Colors", "Forward Follow Spot RD/GN/BU", "Backward Follow Spot RD/GN/BU", "Forward Follow Spot YE/CN/VT", "Backward Follow Spot YE/CN/VT", "Forward Flutter 7 Colors", "Backward Flutter 7 Colors", "Forward Flutter RD/GN/BU", "Backward Flutter RD/GN/BU", "Forward Flutter BU/YE/CN", "Backward Flutter BU/YE/CN", "Forward Flutter CN/VT/WH", "Backward Flutter CN/VT/WH", "Hop 7 Colors", "Hop RD/GN/BU", "Hop YE/CN/VT", "Strobe White", "Forward Horse Race 7 Colors", "Backward Horse Race 7 Colors", "Forward Horse Race RD/GN/BU", "Backward Horse Race RD/GN/BU", "Forward Horse Race YE/CN/VT", "Backward Horse Race YE/CN/VT", "Forward Horse Race YE", "Backward Horse Race YE", "Forward Horse Race CN", "Backward Horse Race CN", "Forward Horse Race VT", "Backward Horse Race VT", "Forward Horse Race WH", "Backward Horse Race WH", "Forward Run 7 Colors", "Backward Run 7 Colors", "Forward Run RD", "Backward Run RD", "Forward Run GN", "Backward Run GN", "Forward Run BU", "Backward Run BU", "Forward Run YE", "Backward Run YE", "Forward Run CN", "Backward Run CN", "Forward Run VT", "Backward Run VT", "Forward Run WH", "Backward Run WH", "Forward Run RD/GN", "Backward Run RD/GN", "Forward Run GN/BU", "Backward Run GN/BU", "Forward Run BU/YE", "Backward Run BU/YE", "Forward Run YE/CN", "Backward Run YE/CN", "Forward Run CN/VT", "Backward Run CN/VT", "Forward Run VT/WH", "Backward Run VT/WH", "Forward Flow 7 Colors", "Backward Flow 7 Colors", "Forward Flow RD/GN/RD", "Backward Flow RD/GN/RD", "Forward Flow BU/GN/BU", "Backward Flow BU/GN/BU", "Forward Flow YE/GN/YE", "Backward Flow YE/GN/YE", "Forward Flow YE/CN/YE", "Backward Flow YE/CN/YE", "Forward Flow VT/CN/VT", "Backward Flow VT/CN/VT", "Forward Flow WH/VT/WH", "Backward Flow WH/VT/WH", "Forward Run 7 Colors ON WH", "Backward Run 7 Colors ON WH", "Forward Run RD ON WH", "Backward Run RD ON WH", "Forward Run GN ON WH", "Backward Run GN ON WH", "Forward Run BU ON WH", "Backward Run BU ON WH", "Forward Run YE ON GN", "Backward Run YE ON GN", "Forward Run CN ON RD", "Backward Run CN ON RD", "Forward Run VT ON BU", "Backward Run VT ON BU", "Forward Run YE ON WH", "Backward Run YE ON WH", "Close Curtain 7 COLOR", "Open Curtain 7 COLOR", "Close Curtain RD", "Open Curtain RD", "Close Curtain GN", "Open Curtain GN", "Close Curtain BU", "Open Curtain BU", "Close Curtain YE", "Open Curtain YE", "Close Curtain CN", "Open Curtain CN", "Close Curtain VT", "Open Curtain VT", "Close Curtain WH", "Open Curtain WH", "Close Curtain 7 Colors ON YE", "Open Curtain 7 Colors ON YE", "Close Curtain RD/GN/BU ON CN", "Open Curtain RD/GN/BU ON CN", "Close Curtain YE/CN/VT ON VT", "Open Curtain YE/CN/VT ON VT", "Forward Flow RD/GN/BU/YE", "Backward Flow RD/GN/BU/YE", "Forward Flow GN/BU/YE/CN", "Backward Flow GN/BU/YE/CN", "Forward Flow BU/YE/CN/VT", "Backward Flow BU/YE/CN/VT", "Forward Flow YE/CN/VT/WH", "Backward Flow YE/CN/VT/WH", "Forward Swab 7 COLORS", "Backward Swab 7 COLORS", "Forward Swab RD/GN/BU", "Backward Swab RD/GN/BU", "Forward Swab YE/CN/VT", "Backward Swab YE/CN/VT", "Forward Swab RD", "Backward Swab RD", "Forward Swab GN", "Backward Swab GN", "Forward Swab BU", "Backward Swab BU", "Forward Swab YE", "Backward Swab YE", "Forward Swab CN", "Forward Swab CN", "Forward Swab VT", "Forward Swab VT", "Forward Swab WH", "Forward Swab WH", "Open Curtain Swab 7 COLORS", "Close Curtain Swab 7 COLORS", "Open Curtain Swab RD/GN/BU", "Close Curtain Swab RD/GN/BU", "Open Curtain Swab BU/YE", "Close Curtain Swab BU/YE", "Open Curtain Swab CN/VT", "Close Curtain Swab CN/VT"];
+const CHIPS = ["LPD6803","TM1803","UCS1903","WS2811","TM1812","TM1809","WS2801","TLS3001","TLS3008","P9813","UCS8806","TM1829","TM1909"];
+const ORDERS = ["RGB","RBG","GRB","GBR","BRG","BGR","RGBW","RBGW","GRBW","GBRW","BRGW","BGRW"];
+const SWATCHES = ["#ff0000","#ff7a00","#ffd000","#00ff00","#00ffa0","#00ffff","#0080ff","#0000ff","#8000ff","#ff00ff","#ff0080","#ffffff","#ffb36b","#000000"];
+
+const $ = id => document.getElementById(id);
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const hex = bytes => bytes.map(b => b.toString(16).padStart(2, "0").toUpperCase()).join(" ");
+const hexToRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const rgbToHex = (r, g, b) => "#" + [r, g, b].map(v => clamp(Math.round(v), 0, 255).toString(16).padStart(2, "0")).join("");
+
+// ---------- Frames (LEDDMX-03, from the LED LAMP app) ----------
+const frame = {
+  color: (r, g, b) => [0x7B, 0xFF, 0x07, r, g, b, 0x00, 0xFF, 0xBF],
+  power: (on, variant) => variant === "app"
+    ? [0x7B, 0xFF, 0x04, on ? 0x03 : 0x02, 0xFF, 0xFF, 0xFF, 0xFF, 0xBF]
+    : [0x7B, 0xFF, 0x04, on ? 0x01 : 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xBF],
+  brightness: p => [0x7B, 0xFF, 0x01, Math.max(1, Math.floor(p * 32 / 100)), p, 0x00, 0xFF, 0xFF, 0xBF],
+  speed: s => [0x7B, 0xFF, 0x02, s, 0x00, 0xFF, 0xFF, 0xFF, 0xBF],
+  effect: m => [0x7B, 0xFF, 0x03, m, 0xFF, 0xFF, 0xFF, 0xFF, 0xBF],
+  play: on => [0x7B, 0xFF, 0x06, on ? 1 : 0, 0xFF, 0xFF, 0xFF, 0xFF, 0xBF],
+  direction: d => [0x7B, 0xFF, 0x0D, d, 0xFF, 0xFF, 0xFF, 0xFF, 0xBF],
+  music: m => [0x7B, 0xFF, 0x0B, m, 0x00, 0xFF, 0xFF, 0xFF, 0xBF],
+  sensitivity: s => [0x7B, 0xFF, 0x0C, s, 0x00, 0xFF, 0xFF, 0xFF, 0xBF],
+  diy: (style, r, g, b, n) => [0x7B, 0xFF, 0x0E, style, r, g, b, n, 0xBF],
+  setup: (chip, pixels, order) => [0x7B, 0xFF, 0x05, chip, (pixels >> 8) & 0xFF, pixels & 0xFF, order, 0xFF, 0xBF],
+  clock: () => {
+    const d = new Date();
+    const wd = d.getDay() === 0 ? 7 : d.getDay();   // the app numbers Monday=1 … Sunday=7
+    return [0x1A, 0x01, 0, 0, 0, 0, ((wd << 5) | d.getHours()) & 0xFF, d.getMinutes(), 0xAF];
+  },
+};
+
+// ---------- Log ----------
+function log(cls, msg) {
+  const el = $("log"), line = document.createElement("div");
+  line.className = cls;
+  line.textContent = new Date().toLocaleTimeString() + "  " + msg;
+  el.appendChild(line);
+  while (el.childNodes.length > 400) el.removeChild(el.firstChild);
+  el.scrollTop = el.scrollHeight;
+}
+
+// ---------- Bluetooth ----------
+let device = null, characteristic = null, queue = Promise.resolve();
+const latest = new Map();   // coalesces slider spam: key -> pending frames
+
+function setStatus(state, text) {
+  $("status").innerHTML = `<span class="dot ${state}"></span>`;
+  $("status").append(text);
+  const connected = state === "on";
+  document.querySelectorAll("[data-needs-conn]").forEach(b => b.disabled = !connected);
+  $("connectBtn").disabled = state === "busy";
+  $("disconnectBtn").disabled = !connected;
+}
+
+async function writeRaw(bytes) {
+  if (!characteristic) throw new Error("Not connected");
+  const data = new Uint8Array(bytes);
+  if (characteristic.properties.writeWithoutResponse && characteristic.writeValueWithoutResponse)
+    await characteristic.writeValueWithoutResponse(data);
+  else if (characteristic.writeValueWithResponse)
+    await characteristic.writeValueWithResponse(data);
+  else
+    await characteristic.writeValue(data);
+  log("tx", "TX " + hex(bytes));
+}
+
+// Queue frames in order; with a key, only the newest pending frames for that key are sent.
+function send(frames, { key = null, unlock = false, gap = 25 } = {}) {
+  if (!characteristic) { log("err", "Not connected"); return queue; }
+  const list = (unlock && $("unlockToggle").checked) ? [UNLOCK, ...frames] : frames;
+  if (key) {
+    const pending = latest.has(key);
+    latest.set(key, list);
+    if (pending) return queue;
+  }
+  queue = queue.then(async () => {
+    const toSend = key ? latest.get(key) : list;
+    if (key) latest.delete(key);
+    for (const f of toSend) {
+      try { await writeRaw(f); } catch (e) { log("err", "Write failed: " + e.message); }
+      await new Promise(r => setTimeout(r, gap));
+    }
+  });
+  return queue;
+}
+
+async function connect() {
+  if (!navigator.bluetooth) return;
+  try {
+    setStatus("busy", "Choosing device…");
+    device = await navigator.bluetooth.requestDevice({
+      filters: [{ namePrefix: "LEDDMX" }, { services: [SERVICE] }],
+      optionalServices: [SERVICE],
+    });
+    device.addEventListener("gattserverdisconnected", onDisconnected);
+    setStatus("busy", "Connecting to " + (device.name || "device") + "…");
+    const server = await device.gatt.connect();
+    const service = await server.getPrimaryService(SERVICE);
+    characteristic = await service.getCharacteristic(CHAR);
+    if (characteristic.properties.notify) {
+      characteristic.addEventListener("characteristicvaluechanged", e =>
+        log("rx", "RX " + hex([...new Uint8Array(e.target.value.buffer)])));
+      try { await characteristic.startNotifications(); } catch (e) { log("info", "Notifications unavailable: " + e.message); }
+    }
+    setStatus("on", "Connected: " + (device.name || "device"));
+    log("info", "Connected to " + (device.name || device.id));
+  } catch (e) {
+    characteristic = null;
+    setStatus("", "Not connected");
+    if (e.name !== "NotFoundError") log("err", "Connect failed: " + e.message);
+  }
+}
+
+function onDisconnected() {
+  characteristic = null;
+  stopAnim();
+  setStatus("", "Disconnected");
+  log("info", "Device disconnected");
+}
+
+$("connectBtn").onclick = connect;
+$("disconnectBtn").onclick = () => { if (device?.gatt.connected) device.gatt.disconnect(); };
+
+// ---------- Power ----------
+$("onBtn").onclick = () => send([frame.power(true, $("powerVariant").value)]);
+$("offBtn").onclick = () => { stopAnim(); send([frame.power(false, $("powerVariant").value)]); };
+
+// ---------- Colour ----------
+function sendColor(h, opts = {}) {
+  $("colorPicker").value = h;
+  $("colorHex").textContent = h.toUpperCase();
+  document.querySelectorAll(".swatch").forEach(s => s.classList.toggle("sel", s.dataset.c === h));
+  send([frame.color(...hexToRgb(h))], { key: "color", ...opts });
+}
+SWATCHES.forEach(c => {
+  const b = document.createElement("button");
+  b.className = "swatch"; b.style.background = c; b.dataset.c = c; b.title = c; b.dataset.needsConn = "";
+  b.onclick = () => { stopAnim(); sendColor(c); };
+  $("swatches").appendChild(b);
+});
+$("colorPicker").addEventListener("input", e => { stopAnim(); sendColor(e.target.value); });
+
+function bindSlider(id, onValue) {
+  const el = $(id), out = $(id + "Val");
+  el.addEventListener("input", () => { out.textContent = el.value; onValue(+el.value); });
+}
+bindSlider("bright", v => send([frame.brightness(v)], { key: "bright", unlock: true }));
+
+// ---------- Effects ----------
+let currentEffect = 0;
+function selectEffect(n) {
+  stopAnim();
+  currentEffect = n;
+  send([frame.effect(n)], { key: "effect", unlock: true });
+  document.querySelectorAll("#effects button").forEach(b => b.classList.toggle("active", +b.dataset.n === n));
+  $("autoBtn").classList.toggle("active", n === 255);
+  const btn = document.querySelector(`#effects button[data-n="${n}"]`);
+  if (btn) btn.scrollIntoView({ block: "nearest" });
+}
+function renderEffects() {
+  const q = $("effectSearch").value.trim().toLowerCase();
+  const box = $("effects");
+  box.innerHTML = "";
+  EFFECTS.forEach((name, i) => {
+    const n = i + 1;
+    if (q && !(name.toLowerCase().includes(q) || String(n) === q)) return;
+    const b = document.createElement("button");
+    b.dataset.n = n; b.dataset.needsConn = ""; b.disabled = !characteristic; b.title = `${n}: ${name}`;
+    b.innerHTML = `<b>${n}</b>`; b.append(name);
+    if (n === currentEffect) b.classList.add("active");
+    b.onclick = () => selectEffect(n);
+    box.appendChild(b);
+  });
+}
+$("effectSearch").addEventListener("input", renderEffects);
+$("autoBtn").onclick = () => selectEffect(255);
+$("prevEffect").onclick = () => selectEffect(currentEffect > 1 && currentEffect <= 210 ? currentEffect - 1 : 210);
+$("nextEffect").onclick = () => selectEffect(currentEffect >= 1 && currentEffect < 210 ? currentEffect + 1 : 1);
+bindSlider("speed", v => send([frame.speed(v)], { key: "speed", unlock: true }));
+$("playBtn").onclick = () => send([frame.play(true)]);
+$("pauseBtn").onclick = () => send([frame.play(false)]);
+document.querySelectorAll("[data-dir]").forEach(b => b.onclick = () => {
+  document.querySelectorAll("[data-dir]").forEach(x => x.classList.toggle("active", x === b));
+  send([frame.direction(+b.dataset.dir)]);
+});
+
+// ---------- Music ----------
+for (let m = 1; m <= 4; m++) {
+  const b = document.createElement("button");
+  b.textContent = "Mode " + m; b.dataset.needsConn = "";
+  b.onclick = () => {
+    stopAnim();
+    document.querySelectorAll("#musicModes button").forEach(x => x.classList.toggle("active", x === b));
+    send([frame.music(m)], { unlock: true });
+  };
+  $("musicModes").appendChild(b);
+}
+bindSlider("sens", v => send([frame.sensitivity(v)], { key: "sens", unlock: true }));
+
+// ---------- Software animations ----------
+let animTimer = null, animName = null, animT = 0;
+const hsv = (h, s, v) => {
+  const f = n => { const k = (n + h / 60) % 6; return v - v * s * Math.max(0, Math.min(k, 4 - k, 1)); };
+  return [f(5) * 255, f(3) * 255, f(1) * 255];
+};
+const ANIMS = {
+  Rainbow: t => hsv((t * 3) % 360, 1, 1),
+  Breathe: t => { const [r, g, b] = hexToRgb($("colorPicker").value); const k = (Math.sin(t / 8) + 1) / 2 * 0.95 + 0.05; return [r * k, g * k, b * k]; },
+  Strobe: t => (t % 2 ? [0, 0, 0] : hexToRgb($("colorPicker").value)),
+  Candle: () => { const k = 0.55 + Math.random() * 0.45; return [255 * k, 120 * k * (0.8 + Math.random() * 0.2), 20 * k]; },
+  Police: t => (Math.floor(t / 3) % 2 ? [255, 0, 0] : [0, 0, 255]),
+};
+function stopAnim() {
+  if (animTimer) clearInterval(animTimer);
+  animTimer = null; animName = null;
+  document.querySelectorAll("#anims button").forEach(b => b.classList.remove("active"));
+}
+function startAnim(name) {
+  stopAnim();
+  animName = name; animT = 0;
+  document.querySelectorAll("#anims button").forEach(b => b.classList.toggle("active", b.textContent === name));
+  const interval = Math.round(400 - +$("animRate").value * 3.4);   // ~400 ms … ~60 ms
+  animTimer = setInterval(() => {
+    if (!characteristic) return stopAnim();
+    const [r, g, b] = ANIMS[name](animT++).map(v => clamp(Math.round(v), 0, 255));
+    send([frame.color(r, g, b)], { key: "color", gap: 0 });
+  }, interval);
+}
+Object.keys(ANIMS).concat("Stop").forEach(name => {
+  const b = document.createElement("button");
+  b.textContent = name; b.dataset.needsConn = "";
+  b.onclick = () => name === "Stop" ? stopAnim() : startAnim(name);
+  $("anims").appendChild(b);
+});
+bindSlider("animRate", () => { if (animName) startAnim(animName); });
+
+// ---------- Segment painter ----------
+let segs = [];
+function renderStrip() {
+  const n = clamp(+$("segCount").value || 50, 4, 300);
+  while (segs.length < n) segs.push("#000000");
+  segs.length = n;
+  const strip = $("strip");
+  strip.innerHTML = "";
+  segs.forEach((c, i) => {
+    const d = document.createElement("div");
+    d.style.background = c; d.dataset.i = i;
+    if (i < 16) d.classList.add("diy");
+    strip.appendChild(d);
+  });
+}
+let painting = false;
+function paintAt(e) {
+  const el = document.elementFromPoint(e.clientX, e.clientY);
+  if (!el || el.parentElement !== $("strip")) return;
+  segs[+el.dataset.i] = $("paintColor").value;
+  el.style.background = $("paintColor").value;
+}
+$("strip").addEventListener("pointerdown", e => { painting = true; $("strip").setPointerCapture(e.pointerId); paintAt(e); });
+$("strip").addEventListener("pointermove", e => { if (painting) paintAt(e); });
+$("strip").addEventListener("pointerup", () => painting = false);
+$("strip").addEventListener("pointercancel", () => painting = false);
+$("segCount").addEventListener("change", renderStrip);
+$("fillBtn").onclick = () => { segs = segs.map(() => $("paintColor").value); renderStrip(); };
+$("clearBtn").onclick = () => { segs = segs.map(() => "#000000"); renderStrip(); };
+$("rainbowFillBtn").onclick = () => { segs = segs.map((_, i) => rgbToHex(...hsv(i * 360 / segs.length, 1, 1))); renderStrip(); };
+
+for (let s = 0; s <= 7; s++) $("diyStyle").add(new Option("Style " + s, s));
+function diyFrames(style) {
+  const colors = segs.slice(0, 16);
+  return colors.map(c => frame.diy(style, ...hexToRgb(c), colors.length));
+}
+$("sendDiyBtn").onclick = () => { stopAnim(); send(diyFrames(+$("diyStyle").value), { unlock: true, gap: 100 }); };
+$("testStylesBtn").onclick = async () => {
+  stopAnim();
+  const btn = $("testStylesBtn");
+  btn.disabled = true;
+  for (let s = 0; s <= 7 && characteristic; s++) {
+    $("diyStyle").value = s;
+    log("info", `Testing DIY style ${s} — watch the strip`);
+    await send(diyFrames(s), { unlock: true, gap: 100 });
+    await new Promise(r => setTimeout(r, 6000));
+  }
+  btn.disabled = !characteristic;
+  log("info", "Style test finished");
+};
+
+// ---------- Strip setup ----------
+CHIPS.forEach((c, i) => $("chipType").add(new Option(c, i + 1)));
+ORDERS.forEach((o, i) => $("colorOrder").add(new Option(o, i + 1)));
+$("chipType").value = 4;     // WS2811
+$("colorOrder").value = 3;   // GRB
+$("sendSetupBtn").onclick = () => {
+  const px = clamp(+$("pixCount").value || 200, 1, 2048);
+  send([frame.setup(+$("chipType").value, px, +$("colorOrder").value)]);
+};
+
+// ---------- Advanced ----------
+$("unlockBtn").onclick = () => send([UNLOCK]);
+$("clockBtn").onclick = () => send([frame.clock()]);
+$("rawBtn").onclick = () => {
+  const clean = $("rawHex").value.replace(/[^0-9a-f]/gi, "");
+  if (!clean || clean.length % 2) return log("err", "Raw hex needs an even number of hex digits");
+  send([clean.match(/../g).map(x => parseInt(x, 16))]);
+};
+$("rawHex").addEventListener("keydown", e => { if (e.key === "Enter") $("rawBtn").click(); });
+$("clearLog").onclick = () => $("log").innerHTML = "";
+
+// ---------- Startup ----------
+renderEffects();
+renderStrip();
+setStatus("", "Not connected");
+if (!navigator.bluetooth) {
+  const b = $("btBanner");
+  b.style.display = "block";
+  b.textContent = window.isSecureContext
+    ? "This browser doesn't support Web Bluetooth. Use Chrome or Edge on a Mac or PC, or the Bluefy browser on iPhone."
+    : "Web Bluetooth needs a secure page. Open this through http://localhost (for example: python3 -m http.server 8765) or https://, not as a file.";
+  $("connectBtn").disabled = true;
+} else if (/Windows/.test(navigator.userAgent)) {
+  const b = $("btBanner");
+  b.style.display = "block";
+  b.textContent = "Heads-up: on Windows this controller connects but Windows refuses to read its Bluetooth characteristic (seen earlier in Python, WinRT and Bluetooth LE Explorer). If Connect fails, use the Mac in Chrome or an iPhone with Bluefy.";
+}
+</script>
+</body>
+</html>
